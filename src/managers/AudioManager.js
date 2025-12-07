@@ -4,7 +4,7 @@ export class AudioManager extends EventTarget {
         this.audioContext = null;
         this.mediaStream = null;
         this.workletNode = null;
-        this.isPlaying = false;
+        this.streamingState = 'idle';
         this.audioQueue = [];
         this.nextStartTime = 0;
     }
@@ -44,15 +44,17 @@ export class AudioManager extends EventTarget {
 
             this.workletNode = new AudioWorkletNode(this.audioContext, 'audio-processor');
             
-            let logCount = 0;
             this.workletNode.port.onmessage = (event) => {
-                if (!this.isStreaming) return; 
-                // if (logCount++ % 100 === 0) {
-                //      console.log('[AudioManager] Received audio chunk from worklet. Size:', event.data.byteLength);
-                // }
-
+                if (this.streamingState === 'idle') return;
+                
                 // PCM Data from Worklet
                 this.dispatchEvent(new CustomEvent('audioinput', { detail: event.data }));
+
+                // If flushing, we just received the final packet
+                if (this.streamingState === 'flushing') {
+                    console.log('[AudioManager] Flushed final packet. Returning to idle.');
+                    this.streamingState = 'idle';
+                }
             };
 
             source.connect(this.workletNode);
@@ -68,7 +70,8 @@ export class AudioManager extends EventTarget {
 
     startStreaming() {
         console.log('[AudioManager] startStreaming called. Context state:', this.audioContext?.state);
-        this.isStreaming = true;
+        this.streamingState = 'recording'; // 'idle', 'recording', 'flushing'
+        
         if (this.audioContext && this.audioContext.state === 'suspended') {
             this.audioContext.resume()
                 .then(() => {
@@ -90,7 +93,14 @@ export class AudioManager extends EventTarget {
 
     stopStreaming() {
         console.log('[AudioManager] stopStreaming called');
-        this.isStreaming = false;
+        if (this.streamingState === 'recording') {
+            this.streamingState = 'flushing';
+            if (this.workletNode) {
+                this.workletNode.port.postMessage('flush');
+            } else {
+                this.streamingState = 'idle';
+            }
+        }
     }
 
     /**

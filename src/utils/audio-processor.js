@@ -4,6 +4,12 @@ class AudioProcessor extends AudioWorkletProcessor {
         this.bufferSize = 2048; // Send chunks of this size
         this.buffer = new Float32Array(this.bufferSize);
         this.bufferIndex = 0;
+
+        this.port.onmessage = (event) => {
+            if (event.data === 'flush') {
+                this.flush();
+            }
+        };
     }
 
     process(inputs, outputs, parameters) {
@@ -33,9 +39,12 @@ class AudioProcessor extends AudioWorkletProcessor {
     }
 
     flush() {
+        if (this.bufferIndex === 0) return;
+
         // Convert Float32 to Int16 PCM
-        const pcmData = new Int16Array(this.bufferSize);
-        for (let i = 0; i < this.bufferSize; i++) {
+        // Only convert up to bufferIndex to avoid sending stale/empty data
+        const pcmData = new Int16Array(this.bufferIndex);
+        for (let i = 0; i < this.bufferIndex; i++) {
             const s = Math.max(-1, Math.min(1, this.buffer[i]));
             pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
         }
