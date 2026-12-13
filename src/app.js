@@ -106,9 +106,11 @@ class StreamDeckGeminiApp {
             this.visualizer = new WaveformVisualizer(canvas);
         }
 
-        GeminiClient.fetchModels(apiKeyInput.value).then(models => {
-            console.log('Models:', models);
-        });
+        if (apiKeyInput.value) {
+            GeminiClient.fetchModels(apiKeyInput.value).then(models => {
+                console.log('Models:', models);
+            });
+        }
 
         // Load saved Brightness
         if (brightnessSlider) {
@@ -152,8 +154,10 @@ class StreamDeckGeminiApp {
             this.log(`Gemini Error: ${/** @type {CustomEvent} */(e).detail.message || 'Unknown error'}`);
         });
 
-        this.geminiClient.addEventListener('close', () => {
-            this.log('Disconnected from Gemini');
+        this.geminiClient.addEventListener('close', (e) => {
+            const { code, reason } = /** @type {CustomEvent} */(e).detail || {};
+            const detail = reason ? ` (${code}: ${reason})` : (code ? ` (${code})` : '');
+            this.log(`Disconnected from Gemini${detail}`);
             this.state.geminiConnected = false;
             const connectGeminiBtn = document.getElementById('connect-gemini');
             if (connectGeminiBtn) {
@@ -263,7 +267,7 @@ class StreamDeckGeminiApp {
                                 connectBtn.disabled = false;
                                 this.log('Gemini Connected');
                             } catch (e) {
-                                this.log('Gemini Connection Failed');
+                                this.log(`Gemini Connection Failed: ${e.message}`);
                                 console.error(e);
                                 connectBtn.textContent = 'Connect Gemini';
                                 connectBtn.classList.remove('disconnect-active');
@@ -349,11 +353,10 @@ class StreamDeckGeminiApp {
     updateTokenStats(usage) {
         if (!usage) return;
         
-        // see pricing-deets.md 
-        // Live API (2.5-flash-native-audio-preview-09-2025)
+        // Live API (gemini-4-live), USD per 1M tokens
         const RATES = { 
-            PROMPT: { TEXT: 0.50, AUDIO: 3.00 }, 
-            RESPONSE: { TEXT: 2.00, AUDIO: 12.00 } 
+            PROMPT: { TEXT: 0.75, AUDIO: 3.00 }, 
+            RESPONSE: { TEXT: 4.50, AUDIO: 12.00 } 
         };
 
         // Flash API (2.0-flash-exp)

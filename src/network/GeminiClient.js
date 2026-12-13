@@ -12,13 +12,16 @@
 
 import { GoogleGenAI } from "https://esm.run/@google/genai";
 
+// Live API (BidiGenerateContent) is only served on v1beta; @google/genai v3 defaults to v1.
+const API_VERSION = 'v1beta';
+
 export class GeminiClient extends EventTarget {
     constructor() {
         super();
         this.client = null;
         this.session = null;
         this.isConnected = false;
-        this.model = 'gemini-2.5-flash-native-audio-preview-09-2025';
+        this.model = 'gemini-4-live';
     }
 
 
@@ -51,7 +54,10 @@ export class GeminiClient extends EventTarget {
      * @param {object} config Optional configuration (system instructions, voice, model)
      */
     async connect(apiKey, config = {}) {
-        this.client = new GoogleGenAI({ apiKey: apiKey });
+        this.client = new GoogleGenAI({
+            apiKey,
+            httpOptions: { apiVersion: API_VERSION }
+        });
         
         if (config.model) {
             this.model = config.model;
@@ -92,19 +98,45 @@ export class GeminiClient extends EventTarget {
                         this.dispatchEvent(new CustomEvent('error', { detail: e }));
                     },
                     onclose: (e) => {
-                        console.log('Session Closed:', e.reason, e);
+                        console.log('Session Closed:', e.code, e.reason, e);
                         this.isConnected = false;
-                        this.dispatchEvent(new Event('close'));
+                        this.dispatchEvent(new CustomEvent('close', {
+                            detail: { code: e.code, reason: e.reason }
+                        }));
                     }
                 }
             });
             // The connect promise resolves when the session is established
             this.isConnected = true;
         } catch (error) {
-            console.error('Connection failed:', error);
+            const diagnosed = await this.diagnoseHandshakeError(apiKey, error);
+            console.error('Connection failed:', diagnosed);
             this.isConnected = false;
-            throw error;
+            throw diagnosed;
         }
+    }
+
+    /**
+     * Browsers omit HTTP status/body from WebSocket handshake failures, so query
+     * the model metadata endpoint to surface auth or model errors clearly.
+     * @param {string} apiKey
+     * @param {Error} error
+     * @returns {Promise<Error>}
+     */
+    async diagnoseHandshakeError(apiKey, error) {
+        if (!error?.message?.includes('WebSocket error')) return error;
+        try {
+            const url = `https://generativelanguage.googleapis.com/${API_VERSION}/models/${encodeURIComponent(this.model)}?key=${encodeURIComponent(apiKey)}`;
+            const response = await fetch(url);
+            if (!response.ok) {
+                const body = await response.json().catch(() => null);
+                const message = body?.error?.message || response.statusText;
+                return new Error(`HTTP ${response.status}: ${message}`);
+            }
+        } catch {
+            // Fall through to the original WebSocket error if the probe itself fails.
+        }
+        return error;
     }
 
     /**
