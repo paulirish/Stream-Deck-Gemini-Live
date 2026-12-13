@@ -23,6 +23,7 @@ describe('AudioManager', () => {
             };
         }
         connect() {}
+        disconnect() {}
     }
 
     class MockAudioContext {
@@ -109,7 +110,7 @@ describe('AudioManager', () => {
     it('should initialize correctly', async () => {
         await audioManager.initialize();
         expect(audioManager.audioContext).to.be.instanceof(MockAudioContext);
-        expect(audioManager.audioContext.modulePath).to.equal('/src/utils/audio-processor.js');
+        expect(audioManager.audioContext.modulePath).to.equal('src/utils/audio-processor.js');
     });
 
     it('should emit audioinput events when streaming', async () => {
@@ -123,7 +124,7 @@ describe('AudioManager', () => {
 
         // Simulate worklet message
         const mockData = new Int16Array([1, 2, 3]).buffer;
-        audioManager.workletNode.port.postMessage(mockData);
+        audioManager.workletNode.port.postMessage({ type: 'chunk', buffer: mockData });
 
         expect(eventData).to.equal(mockData);
     });
@@ -138,7 +139,7 @@ describe('AudioManager', () => {
         });
 
         const mockData = new Int16Array([1, 2, 3]).buffer;
-        audioManager.workletNode.port.postMessage(mockData);
+        audioManager.workletNode.port.postMessage({ type: 'chunk', buffer: mockData });
 
         expect(called).to.be.false;
     });

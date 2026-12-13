@@ -171,12 +171,6 @@ class StreamDeckGeminiApp {
             this.updateTokenStats(/** @type {CustomEvent} */(e).detail);
         });
 
-        this.geminiClient.addEventListener('silence', (e) => {
-            if (this.visualizer) {
-                this.visualizer.pushSilence(/** @type {CustomEvent} */(e).detail.durationMs);
-            }
-        });
-
         // Fetch Models if API Key is available
         const storedKey = localStorage.getItem('gemini_api_key');
         // if (storedKey) {
@@ -416,48 +410,44 @@ class StreamDeckGeminiApp {
     async handleButtonPress(keyIndex, isDown) {
         if (!this.state.connected) return;
 
-        // Key 0: Push-to-Talk
+        const wasStreaming = this.state.isPTTActive || this.state.isToggleActive;
+
+        // Key 0: Push-to-Talk, Key 1: Toggle Mic
         if (keyIndex === 0) {
+            if (this.state.isPTTActive === isDown) return;
             this.state.isPTTActive = isDown;
-            if (isDown) {
-                if (!this.state.geminiConnected) {
-                    this.log('Warning: Gemini not connected. Audio will not be sent.');
-                }
-                this.geminiClient.cancelSilence();
-                this.audioManager.startStreaming();
-                if (this.visualizer) this.visualizer.setStreaming(true);
-                // this.log('PTT Active (Listening...)');
-            } else {
-                this.audioManager.stopStreaming();
-                if (this.visualizer) this.visualizer.setStreaming(false);
-                // this.log('PTT Inactive');
-                if (this.state.geminiConnected) {
-                    this.geminiClient.sendSilence();
-                }
-            }
-            await this.updateIcons();
+        } else if (keyIndex === 1 && isDown) {
+            this.state.isToggleActive = !this.state.isToggleActive;
+        } else {
+            return;
         }
 
-        // Key 1: Toggle Mic
-        if (keyIndex === 1 && isDown) { // Toggle on press down
-            this.state.isToggleActive = !this.state.isToggleActive;
-            if (this.state.isToggleActive) {
-                if (!this.state.geminiConnected) {
-                    this.log('Warning: Gemini not connected. Audio will not be sent.');
-                }
-                this.geminiClient.cancelSilence();
-                this.audioManager.startStreaming();
-                if (this.visualizer) this.visualizer.setStreaming(true);
-                // this.log('Mic Toggled ON');
-            } else {
-                this.audioManager.stopStreaming();
-                if (this.visualizer) this.visualizer.setStreaming(false);
-                // this.log('Mic Toggled OFF');
-                if (this.state.geminiConnected) {
-                    this.geminiClient.sendSilence();
-                }
+        const isStreaming = this.state.isPTTActive || this.state.isToggleActive;
+        const streamChange = isStreaming !== wasStreaming
+            ? this.setMicStreaming(isStreaming)
+            : Promise.resolve();
+
+        await this.updateIcons();
+        await streamChange;
+    }
+
+    /**
+     * @param {boolean} active
+     */
+    async setMicStreaming(active) {
+        if (active) {
+            if (!this.state.geminiConnected) {
+                this.log('Warning: Gemini not connected. Audio will not be sent.');
             }
-            await this.updateIcons();
+            this.audioManager.startStreaming();
+            this.visualizer?.setStreaming(true);
+            return;
+        }
+
+        this.visualizer?.setStreaming(false);
+        const flushed = await this.audioManager.stopStreaming();
+        if (flushed && this.state.geminiConnected) {
+            this.geminiClient.endAudioStream();
         }
     }
 

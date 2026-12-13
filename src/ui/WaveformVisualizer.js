@@ -45,21 +45,6 @@ export class WaveformVisualizer {
         }
     }
 
-    /**
-     * Manually inject silence into the visualization history.
-     * @param {number} durationMs Duration of silence in milliseconds
-     */
-    pushSilence(durationMs) {
-        // Assume 60fps for visualization (approx 16.67ms per frame)
-        // This is an estimation, but sufficient for visual feedback
-        const frameDuration = 1000 / 60;
-        const frames = Math.ceil(durationMs / frameDuration);
-        
-        for (let i = 0; i < frames; i++) {
-            this.pushValue(0);
-        }
-    }
-
     pushValue(rms) {
         this.history.push(rms);
         if (this.history.length > this.maxHistoryLength) {

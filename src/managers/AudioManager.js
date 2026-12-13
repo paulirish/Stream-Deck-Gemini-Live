@@ -4,7 +4,12 @@ export class AudioManager extends EventTarget {
         this.audioContext = null;
         this.mediaStream = null;
         this.workletNode = null;
+        this.analyser = null;
+        /** @type {'idle' | 'recording' | 'flushing'} */
         this.streamingState = 'idle';
+        this.flushId = 0;
+        /** @type {{ id: number, resolve: (flushed: boolean) => void } | null} */
+        this.pendingFlush = null;
         this.audioQueue = [];
         this.nextStartTime = 0;
     }
@@ -44,17 +49,8 @@ export class AudioManager extends EventTarget {
 
             this.workletNode = new AudioWorkletNode(this.audioContext, 'audio-processor');
             
-            this.workletNode.port.onmessage = (event) => {
-                if (this.streamingState === 'idle') return;
-                
-                // PCM Data from Worklet
-                this.dispatchEvent(new CustomEvent('audioinput', { detail: event.data }));
-
-                // If flushing, we just received the final packet
-                if (this.streamingState === 'flushing') {
-                    console.log('[AudioManager] Flushed final packet. Returning to idle.');
-                    this.streamingState = 'idle';
-                }
+            this.workletNode.port.onmessage = ({ data }) => {
+                this.handleWorkletMessage(data);
             };
 
             source.connect(this.workletNode);
@@ -68,15 +64,49 @@ export class AudioManager extends EventTarget {
         }
     }
 
+    handleWorkletMessage(data) {
+        if (this.streamingState === 'idle') return;
+
+        if (data?.type === 'chunk') {
+            this.dispatchEvent(new CustomEvent('audioinput', { detail: data.buffer }));
+            return;
+        }
+
+        if (data?.type === 'flushed') {
+            if (data.buffer) {
+                this.dispatchEvent(new CustomEvent('audioinput', { detail: data.buffer }));
+            }
+            if (this.pendingFlush && data.id === this.pendingFlush.id) {
+                this.streamingState = 'idle';
+                this.resolvePendingFlush(true);
+            }
+        }
+    }
+
+    /**
+     * @param {boolean} flushed
+     */
+    resolvePendingFlush(flushed) {
+        if (!this.pendingFlush) return;
+        const { resolve } = this.pendingFlush;
+        this.pendingFlush = null;
+        resolve(flushed);
+    }
+
     startStreaming() {
         console.log('[AudioManager] startStreaming called. Context state:', this.audioContext?.state);
-        this.streamingState = 'recording'; // 'idle', 'recording', 'flushing'
-        
+        if (!this.workletNode || this.streamingState === 'recording') return;
+
+        // Supersede any in-flight stop flush so its caller won't end the resumed stream.
+        this.resolvePendingFlush(false);
+        this.streamingState = 'recording';
+        this.workletNode.port.postMessage({ type: 'start' });
+
         if (this.audioContext && this.audioContext.state === 'suspended') {
             this.audioContext.resume()
                 .then(() => {
                     console.log('[AudioManager] Context resumed');
-                    if (this.audioContext.state !== 'running') {
+                    if (this.audioContext && this.audioContext.state !== 'running') {
                          this.dispatchEvent(new CustomEvent('warning', { 
                             detail: { message: 'Audio Context is not running. Check permissions or interact with the page.' } 
                         }));
@@ -91,16 +121,30 @@ export class AudioManager extends EventTarget {
         }
     }
 
+    /**
+     * Stops streaming and resolves once the worklet flushes any buffered tail audio.
+     * Resolves to `false` when already stopped, the audio context isn't running,
+     * or a subsequent start/stop supersedes the flush.
+     * @returns {Promise<boolean>}
+     */
     stopStreaming() {
         console.log('[AudioManager] stopStreaming called');
-        if (this.streamingState === 'recording') {
-            this.streamingState = 'flushing';
-            if (this.workletNode) {
-                this.workletNode.port.postMessage('flush');
-            } else {
-                this.streamingState = 'idle';
-            }
+        if (this.streamingState !== 'recording') {
+            return Promise.resolve(false);
         }
+
+        const id = ++this.flushId;
+        if (!this.workletNode || this.audioContext?.state !== 'running') {
+            this.workletNode?.port.postMessage({ type: 'stop', id });
+            this.streamingState = 'idle';
+            return Promise.resolve(false);
+        }
+
+        this.streamingState = 'flushing';
+        const { promise, resolve } = Promise.withResolvers();
+        this.pendingFlush = { id, resolve };
+        this.workletNode.port.postMessage({ type: 'stop', id });
+        return promise;
     }
 
     /**
@@ -138,11 +182,20 @@ export class AudioManager extends EventTarget {
     }
 
     stop() {
+        this.resolvePendingFlush(false);
+        this.streamingState = 'idle';
+        if (this.workletNode) {
+            this.workletNode.port.onmessage = null;
+            this.workletNode.disconnect();
+            this.workletNode = null;
+        }
         if (this.mediaStream) {
             this.mediaStream.getTracks().forEach(track => track.stop());
+            this.mediaStream = null;
         }
         if (this.audioContext) {
             this.audioContext.close();
+            this.audioContext = null;
         }
     }
 }

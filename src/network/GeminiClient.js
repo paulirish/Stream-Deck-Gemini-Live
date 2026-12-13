@@ -19,7 +19,6 @@ export class GeminiClient extends EventTarget {
         this.session = null;
         this.isConnected = false;
         this.model = 'gemini-2.5-flash-native-audio-preview-09-2025';
-        this.silenceTimer = null;
     }
 
 
@@ -127,53 +126,12 @@ export class GeminiClient extends EventTarget {
     }
 
     /**
-     * Sends a sequence of silence packets to the model.
-     * Useful for triggering VAD (Voice Activity Detection) end-of-speech
-     * when the input stream is cut off abruptly (e.g. PTT release).
-     * @param {number} totalDurationMs Total duration in milliseconds.  even at 900ms we still need more i guess.
-     * @param {number} packetDurationMs Duration of each packet (default 100ms)
+     * Signal that microphone audio streaming has paused so server-side VAD
+     * flushes cached audio and finalizes the current turn.
      */
-    sendSilence(totalDurationMs = 1100, packetDurationMs = 100) {
-        this.cancelSilence();
-
+    endAudioStream() {
         if (!this.isConnected || !this.session) return;
-        
-        const sampleRate = 16000;
-        // Calculate number of samples per packet
-        const packetSamples = Math.floor(sampleRate * (packetDurationMs / 1000));
-        // Create buffer (2 bytes per sample for 16-bit PCM)
-        const buffer = new ArrayBuffer(packetSamples * 2);
-        
-        const iterations = Math.ceil(totalDurationMs / packetDurationMs);
-        let count = 0;
-
-        const sendAndEmit = () => {
-             this.sendAudio(buffer);
-             this.dispatchEvent(new CustomEvent('silence', { detail: { durationMs: packetDurationMs } }));
-             count++;
-        };
-
-        // Send first packet immediately
-        sendAndEmit();
-
-        this.silenceTimer = setInterval(() => {
-            if (count >= iterations) {
-                this.cancelSilence();
-                return;
-            }
-            if (!this.isConnected || !this.session) {
-                this.cancelSilence();
-                return;
-            }
-            sendAndEmit();
-        }, packetDurationMs);
-    }
-
-    cancelSilence() {
-        if (this.silenceTimer) {
-            clearInterval(this.silenceTimer);
-            this.silenceTimer = null;
-        }
+        this.session.sendRealtimeInput({ audioStreamEnd: true });
     }
 
     send(data) {
